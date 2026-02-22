@@ -294,7 +294,7 @@ data AppState e n = AppState {
   _lastDeletedNote :: Maybe Note,           -- 最近删除的笔记
   _lastDeletedKanbanIndex :: Maybe Int,     -- 删除笔记所在的看板索引
   _fileInfos       :: [FileInfo],
-  _dlg             :: Dialog Choice,
+  _dlg             :: Dialog Choice n,
   _kanbanTitleEditor :: Editor String Name,
   _kanbanFocus :: FocusRing Name,
   _clipboard       :: [Note],  -- 新增：剪贴板字段存储剪切的笔记
@@ -342,23 +342,23 @@ theMap = attrMap V.defAttr (baseAttrs ++ markerAttrs)
     baseAttrs =
       [ (E.editAttr, V.white `on` V.black),
         (E.editFocusedAttr, V.white `on` V.black),
-        ("highlightedNote", V.black `on` V.yellow),      -- 重要笔记的黄色背景
-        ("highlightedNoteText", V.black `on` V.yellow),  -- 高亮笔记文本样式
-        ("selectedNoteText", fg V.brightWhite),          -- 选中笔记的文本样式
-        ("normalNoteText", fg V.white),                  -- 普通笔记的文本样式
-        ("noteTitle", fg V.brightCyan),                  -- 笔记标题样式
-        ("taskHighlighted", fg V.yellow),
+        (attrName "highlightedNote", V.black `on` V.yellow),      -- 重要笔记的黄色背景
+        (attrName "highlightedNoteText", V.black `on` V.yellow),  -- 高亮笔记文本样式
+        (attrName "selectedNoteText", fg V.brightWhite),          -- 选中笔记的文本样式
+        (attrName "normalNoteText", fg V.white),                  -- 普通笔记的文本样式
+        (attrName "noteTitle", fg V.brightCyan),                  -- 笔记标题样式
+        (attrName "taskHighlighted", fg V.yellow),
         (focusedFormInputAttr, fg V.yellow),
-        ("normalTask", fg V.white),
-        ("kanbanHeader", fg V.cyan),
-        ("activeKanban", V.black `on` V.cyan),           -- 当前看板使用反转色
-        ("kanbanTitle", fg V.blue),
-        ("clipboardInfo", fg V.magenta),
-        ("activeNote", V.brightWhite `on` V.red),        -- 当前选中的笔记使用红色背景
-        ("activeNoteBorder", fg V.red),
-        ("normalNote", fg V.white),                      -- 当前看板中的普通笔记
-        ("inactiveNote", fg V.brightBlack),               -- 非当前看板中的笔记
-        ("completedTask", fg V.brightBlack `V.withStyle` V.strikethrough)  -- 已完成任务使用灰色和删除线
+        (attrName "normalTask", fg V.white),
+        (attrName "kanbanHeader", fg V.cyan),
+        (attrName "activeKanban", V.black `on` V.cyan),           -- 当前看板使用反转色
+        (attrName "kanbanTitle", fg V.blue),
+        (attrName "clipboardInfo", fg V.magenta),
+        (attrName "activeNote", V.brightWhite `on` V.red),        -- 当前选中的笔记使用红色背景
+        (attrName "activeNoteBorder", fg V.red),
+        (attrName "normalNote", fg V.white),                      -- 当前看板中的普通笔记
+        (attrName "inactiveNote", fg V.brightBlack),               -- 非当前看板中的笔记
+        (attrName "completedTask", fg V.brightBlack `V.withStyle` V.strikethrough)  -- 已完成任务使用灰色和删除线
       ]
     markerAttrs = [(attrName (markerName style), markerColor style) | style <- markerStyles]
 

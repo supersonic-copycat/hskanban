@@ -98,7 +98,7 @@ renderNoteWithStyles content width =
             in attr $ renderWrappedText processedLine width
 
         -- 默认样式和辅助函数
-        defaultStyle = withAttr "normalNoteText"
+        defaultStyle = withAttr (attrName "normalNoteText")
 
         applyMarkerStyle :: (Widget Name -> Widget Name) -> Text -> (Widget Name -> Widget Name, Text)
         applyMarkerStyle defaultStyle line = case T.uncons line of
@@ -133,8 +133,8 @@ noteWithWidth st index width n =
           | otherwise   = unicode
 
         borderAttr = combineAttrs $ catMaybes
-            [ if n^.selected then Just (withDefAttr "activeNoteBorder") else Nothing
-            , if n^.highlighted then Just (withDefAttr "highlightedNote") else Nothing
+            [ if n^.selected then Just (withDefAttr (attrName "activeNoteBorder")) else Nothing
+            , if n^.highlighted then Just (withDefAttr (attrName "highlightedNote")) else Nothing
             ]
 
         contentWidth = width - 2
@@ -142,11 +142,11 @@ noteWithWidth st index width n =
         -- 根据笔记类型选择不同的渲染方式
         noteOrTodo
          | n^.mode == FreeNote =
-            borderWithLabel (withAttr "noteTitle" $ txt $ n^.title)
+            borderWithLabel (withAttr (attrName "noteTitle") $ txt $ n^.title)
               (drawFreeNoteContent st n index contentWidth)
 
          | n^.mode == TodoList =
-            borderWithLabel (withAttr "noteTitle" $ txt $ n^.title)
+            borderWithLabel (withAttr (attrName "noteTitle") $ txt $ n^.title)
               (drawTodoNoteContent st n index contentWidth)
 
          | otherwise = emptyWidget
@@ -161,20 +161,20 @@ renderTodoWithStyles tasks _ =
         let taskText = show task  -- 使用 Task 类型的 Show 实例，已经包含了复选框显示
             -- 判断任务是否完成（根据 _selectedTask 字段）
             taskWidget = if task^.selectedTask
-                         then withAttr "completedTask" $ str taskText --不使用strWrap，因为会在标志处折行
+                         then withAttr (attrName "completedTask") $ str taskText --不使用strWrap，因为会在标志处折行
                          else str taskText
         in taskWidget
 -- 通用的笔记内容渲染函数，接收原始内容和渲染函数，同时增加 width 参数
 drawNoteContentCommon :: AppState e Name -> Note -> Int -> Int -> (a -> Int -> Widget Name) -> a -> (a -> Bool) -> Widget Name
 drawNoteContentCommon st n index width renderFunc contentData isEmptyCheck =
     let contentStyle = if n^.highlighted
-                       then withAttr "highlightedNote"
-                       else withAttr "normalNote"
+                       then withAttr (attrName "highlightedNote")
+                       else withAttr (attrName "normalNote")
 
         textStyle = combineAttrs $ catMaybes
-            [ if n^.selected then Just (withAttr "selectedNoteText") else Nothing
-            , if n^.highlighted then Just (withAttr "highlightedNoteText") else Nothing
-            , Just (withAttr "normalNoteText")
+            [ if n^.selected then Just (withAttr (attrName "selectedNoteText")) else Nothing
+            , if n^.highlighted then Just (withAttr (attrName "highlightedNoteText")) else Nothing
+            , Just (withAttr (attrName "normalNoteText"))
             ]
 
         -- 使用视口实现滚动功能

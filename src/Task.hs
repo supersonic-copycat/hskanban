@@ -34,6 +34,7 @@ import           Types
 import           Brick.Focus
 import Data.Text (Text)
 import KbUtils
+import Brick.AttrMap (attrName)
 getTask :: AppState e n -> Bool -> Task
 getTask st selected = emptyTask
     & task .~ T.pack (L.intercalate "" $ E.getEditContents (st^.(notes . taskEdit)))
@@ -56,10 +57,10 @@ renderTask task =
                  else indentation ++ (if _selectedTask task then "[X] " else "[ ] ") ++ T.unpack (_task task)
 
       -- 根据任务状态选择样式
-      taskAttr | _status task = withAttr "taskHighlighted"
-               | _packed task = withAttr "packedTask"  -- 已打包任务使用特殊样式
-               | _selectedTask task = withAttr "completedTask"
-               | otherwise = withAttr "normalTask"
+      taskAttr | _status task = withAttr (attrName "taskHighlighted")
+               | _packed task = withAttr (attrName "packedTask")  -- 已打包任务使用特殊样式
+               | _selectedTask task = withAttr (attrName "completedTask")
+               | otherwise = withAttr (attrName "normalTask")
   in
       taskAttr $ str taskText
 
@@ -87,8 +88,8 @@ todoHighlightWidget :: AppState e Name -> Widget Name
 todoHighlightWidget st = padBottom (Pad 1) $ padTop (Pad 1) render
   where render  | st^.notes.tempTodoNote.highlighted = highlightAttribute $ str "[X] Important ?"
                 | otherwise = highlightAttribute $ str "[ ] Important ?"
-        highlightAttribute  | st^.notes.tempTodoNote.checkBoxSelected = withAttr "taskHighlighted"
-                            | otherwise = withAttr "importantOption"  -- 使用新属性名
+        highlightAttribute  | st^.notes.tempTodoNote.checkBoxSelected = withAttr (attrName "taskHighlighted")
+                            | otherwise = withAttr (attrName "importantOption")  -- 使用新属性名
 
 getTodoNote :: Text -> [Task] -> Note
 getTodoNote title tsk = Note{

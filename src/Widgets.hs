@@ -194,8 +194,8 @@ renderKanbanWithNotes :: AppState e Name -> Int -> (Int, Kanban) -> [Widget Name
 renderKanbanWithNotes st currentIndex (index, kanban) =
   let title = T.unpack $ _kanbanTitle kanban
       attr = if index == currentIndex
-             then withAttr "activeKanban"
-             else withAttr "kanbanTitle"
+             then withAttr (attrName "activeKanban")
+             else withAttr (attrName "kanbanTitle")
       kanbanWidget = attr $ padRight Max $ str $ show (index + 1) ++ ". " ++ title
 
       -- 如果展开状态打开，则同时渲染看板内的笔记
@@ -217,9 +217,9 @@ renderNoteInKanbanList kanbanIndex currentKanbanIndex (noteIndex, note) =
       -- 判断是否为当前看板中的笔记
       attr = if kanbanIndex == currentKanbanIndex
              then if _selected note
-                  then withAttr "activeNote"     -- 当前选中的笔记
-                  else withAttr "normalNote"     -- 当前看板中的普通笔记
-             else withAttr "inactiveNote"        -- 非当前看板中的笔记
+                  then withAttr (attrName "activeNote")     -- 当前选中的笔记
+                  else withAttr (attrName "normalNote")     -- 当前看板中的普通笔记
+             else withAttr (attrName "inactiveNote")        -- 非当前看板中的笔记
       visibilityControl = if kanbanIndex == currentKanbanIndex && _selected note
                           then visible
                           else id
@@ -278,8 +278,8 @@ renderKanbanItem st focusedIdx isEditing idx kanban =
 
       -- 基础样式
       attr = if isFocused
-             then withAttr "activeKanban"
-             else withAttr "kanbanTitle"
+             then withAttr (attrName "activeKanban")
+             else withAttr (attrName "kanbanTitle")
 
       -- 确定看板所在的文件
       (fileIdx, _) = globalToLocalIndex idx (st^.notes.currentLocation.kanbanLengthList)
@@ -313,7 +313,7 @@ statusBar st =
   case st^.clipboard of
     [] -> emptyWidget  -- 剪贴板为空时不显示
     notes ->
-      withAttr "clipboardInfo" $
+      withAttr (attrName "clipboardInfo") $
       vLimit 4 $
       vBox [
         -- 左右两边添加垂直边框，上部无边框
@@ -326,7 +326,7 @@ statusBar st =
         ],
 
         -- 底部带标签的边框
-        hBorderWithLabel (withAttr "clipboardHeader" $ str "Clipboard")
+        hBorderWithLabel (withAttr (attrName "clipboardHeader") $ str "Clipboard")
       ]
   where
     -- 每个笔记项用边框包围
@@ -334,7 +334,7 @@ statusBar st =
           let titleText = _title note
               -- 控制每个单独项的宽度
               displayText = T.unpack titleText
-          in withAttr "clipboardItem" $
+          in withAttr (attrName "clipboardItem") $
              hLimit 20 $ -- 限制每个单独项的宽度
               -- 限制每个单独项的宽度
              border $    -- 使用标准的边框组件

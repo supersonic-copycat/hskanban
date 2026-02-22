@@ -12,6 +12,7 @@ import           Lens.Micro                 ((^.))
 import           Task
 import           Types
 import           Form
+import Brick.AttrMap (attrName)
 
 getDialog :: D.Dialog Choice
 getDialog = D.dialog (Just "Note") Nothing 45
@@ -36,12 +37,12 @@ choiceDialog st =  C.hCenter (
   nHighlightAttr (withBorderStyle unicode (border $ str "Note")) <+> 
   tHighlightAttr (withBorderStyle unicode (border $ str "Todo")) <+> 
   kHighlightAttr (withBorderStyle unicode (border $ str "Kanban")))
-  where nHighlightAttr | st^.dialogSelect == NoteCreate = withAttr "highlightedNote"
-                       | otherwise = withAttr "normalNote"
-        tHighlightAttr | st^.dialogSelect == TodoCreate = withAttr "highlightedNote" 
-                       | otherwise = withAttr "normalNote"
-        kHighlightAttr | st^.dialogSelect == KanbanCreate = withAttr "highlightedNote"
-                       | otherwise = withAttr "normalNote"
+  where nHighlightAttr | st^.dialogSelect == NoteCreate = withAttr (attrName "highlightedNote")
+                       | otherwise = withAttr (attrName "normalNote")
+        tHighlightAttr | st^.dialogSelect == TodoCreate = withAttr (attrName "highlightedNote")
+                       | otherwise = withAttr (attrName "normalNote")
+        kHighlightAttr | st^.dialogSelect == KanbanCreate = withAttr (attrName "highlightedNote")
+                       | otherwise = withAttr (attrName "normalNote")
 
 -- 创建看板标题输入小部件
 kanbanTitleWidget :: AppState e Name -> Widget Name
