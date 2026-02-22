@@ -23,6 +23,8 @@ import           Actions
 import           Dialog
 import           Help
 import           AppState
+import Lens.Micro.Mtl ((%=), (.=))
+import Brick.AttrMap (attrName)
 
 
 -- 简化 currentFileKanbanInfo 函数，移除不必要的边界检查
@@ -54,121 +56,123 @@ welcomeWidget :: Widget Name
 welcomeWidget = center (txt "Welcome to the Kanban App")
 
 -- 在 appEvent 函数中添加处理 Ctrl+Del 的逻辑
-appEvent :: AppState e Name -> BrickEvent Name e -> EventM Name (Next (AppState e Name))
-
-appEvent st ev
+appEvent :: BrickEvent Name e -> EventM Name (AppState e Name) ()
+appEvent ev = do
+  st <- get
+  case () of
   -- 看板管理界面的事件处理
-  | st^.showKanbanManager = case ev of
-      -- 帮助切换
-      VtyEvent (V.EvKey (V.KFun 1) [])   -> M.continue $ st & showHelp %~ not
-      VtyEvent e | st^.editingKanbanTitle ->
-        case e of
-          V.EvKey V.KEnter [] -> saveKanbanTitle st >>= M.continue
-          _ -> handleEventLensed st kanbanEditor E.handleEditorEvent e >>= M.continue
-      -- 导航事件
-      VtyEvent (V.EvKey V.KUp []) | not (st^.editingKanbanTitle) -> kanbanManagerSelect st (-1)
-      VtyEvent (V.EvKey V.KDown []) | not (st^.editingKanbanTitle) -> kanbanManagerSelect st 1
-      VtyEvent (V.EvKey V.KPageUp [])   -> switchKanban st (-1)
-      VtyEvent (V.EvKey V.KPageDown []) -> switchKanban st 1
+    _ | st^.showKanbanManager -> case ev of
+          -- 帮助切换
+          VtyEvent (V.EvKey (V.KFun 1) [])   -> showHelp %= not
+          VtyEvent e | st^.editingKanbanTitle ->
+            case e of
+              V.EvKey V.KEnter [] -> saveKanbanTitle
+              _ -> zoom kanbanEditor $ E.handleEditorEvent $ VtyEvent e
+          -- 导航事件
+          VtyEvent (V.EvKey V.KUp []) | not (st^.editingKanbanTitle) -> kanbanManagerSelect st (-1)
+          VtyEvent (V.EvKey V.KDown []) | not (st^.editingKanbanTitle) -> kanbanManagerSelect st 1
+          VtyEvent (V.EvKey V.KPageUp [])   -> switchKanban (-1)
+          VtyEvent (V.EvKey V.KPageDown []) -> switchKanban 1
 
-      -- 编辑看板标题
-      VtyEvent (V.EvKey V.KEnter [])
-        | not (st^.editingKanbanTitle) -> M.continue $ st & editingKanbanTitle .~ True
-                                              & kanbanEditor .~ initKanbanEditor (currentKanbanTitle st) KanbanTitle
+          -- 编辑看板标题
+          VtyEvent (V.EvKey V.KEnter [])
+            | not (st^.editingKanbanTitle) -> do
+              editingKanbanTitle .= True
+              kanbanEditor .= initKanbanEditor (currentKanbanTitle st) KanbanTitle
 
-      -- 看板位置交换
-      VtyEvent (V.EvKey V.KUp [V.MCtrl])   -> swapKanbanUp st
-      VtyEvent (V.EvKey V.KDown [V.MCtrl]) -> swapKanbanDown st
+          -- 看板位置交换
+          VtyEvent (V.EvKey V.KUp [V.MCtrl])   -> swapKanbanUp
+          VtyEvent (V.EvKey V.KDown [V.MCtrl]) -> swapKanbanDown
 
-      -- 退出看板管理
-      VtyEvent (V.EvKey (V.KFun 10) []) -> exitKanbanManager st  -- 修改这行，使用exitKanbanManager
-      VtyEvent (V.EvKey V.KEsc [])      -> exitKanbanManager st
+          -- 退出看板管理
+          VtyEvent (V.EvKey (V.KFun 10) []) -> exitKanbanManager-- 修改这行，使用exitKanbanManager
+          VtyEvent (V.EvKey V.KEsc [])      -> exitKanbanManager
 
-      -- 删除看板
-      VtyEvent (V.EvKey V.KDel [])
-        | not (st^.editingKanbanTitle) -> deleteKanbanAtIndex st (st^.kanbanManagerFocus)
+          -- 删除看板
+          VtyEvent (V.EvKey V.KDel [])
+            | not (st^.editingKanbanTitle) -> deleteKanbanAtIndex (st^.kanbanManagerFocus)
 
-      -- 默认情况
-      _ -> M.continue st
+          -- 默认情况
+          _ -> pure ()
 
   -- 对话框模式
-  | st^.showDialog = case ev of
-      -- 帮助切换
-      VtyEvent (V.EvKey (V.KFun 1) [])   -> M.continue $ st & showHelp %~ not
+    _ | st^.showDialog -> case ev of
+          -- 帮助切换
+          VtyEvent (V.EvKey (V.KFun 1) [])   -> showHelp %= not
 
-      -- 对话框操作
-      VtyEvent (V.EvKey V.KEnter [])              -> handleEnter st ev
+          -- 对话框操作
+          VtyEvent (V.EvKey V.KEnter [])              -> handleEnter ev
 
-      -- Tab导航
-      VtyEvent (V.EvKey (V.KChar '\t') []) -> handleTab st ev
-      VtyEvent (V.EvKey V.KBackTab [])     -> handleShiftTab st ev
+          -- Tab导航
+          VtyEvent (V.EvKey (V.KChar '\t') []) -> handleTab ev
+          VtyEvent (V.EvKey V.KBackTab [])     -> handleShiftTab ev
 
-      -- 保存操作
-      VtyEvent (V.EvKey (V.KChar 's') [V.MCtrl]) -> onSave st ev >>= M.continue
+          -- 保存操作
+          VtyEvent (V.EvKey (V.KChar 's') [V.MCtrl]) -> onSave ev
 
-      VtyEvent (V.EvKey V.KEsc []) ->
-        case st^.dialogMode of
-          -- ChoiceCreate模式下，简单关闭对话框
-          ChoiceCreate -> M.continue $ st & showDialog .~ False
-          -- 默认情况，不处理
-          _ -> onSave st ev >>= M.continue
+          VtyEvent (V.EvKey V.KEsc []) ->
+            case st^.dialogMode of
+              -- ChoiceCreate模式下，简单关闭对话框
+              ChoiceCreate -> showDialog .= False
+              -- 默认情况，不处理
+              _ -> onSave ev
 
-      -- 处理输入事件
-      VtyEvent e -> handleTypingEvents st ev e
+          -- 处理输入事件
+          VtyEvent e -> handleTypingEvents ev e
 
-      -- 默认情况
-      _ -> M.continue st
+          -- 默认情况
+          _ -> pure ()
 
-  | otherwise = case ev of
-      -- 帮助和视图切换
-      VtyEvent (V.EvKey (V.KFun 1) [])   -> M.continue $ st & showHelp %~ not
-      VtyEvent (V.EvKey (V.KFun 8) [])   -> M.continue $ st & expandKanbanNotes %~ not
-      VtyEvent (V.EvKey (V.KFun 9) [])   -> M.continue $ st & showKanbanList %~ not
-      -- 在打开看板管理器的地方(例如F10按键)使用enterKanbanManager
-      VtyEvent (V.EvKey (V.KFun 10) []) -> enterKanbanManager st  -- 而不是直接设置showKanbanManager
+    _ | otherwise -> case ev of
+        -- 帮助和视图切换
+        VtyEvent (V.EvKey (V.KFun 1) [])   -> showHelp %= not
+        VtyEvent (V.EvKey (V.KFun 8) [])   -> expandKanbanNotes %= not
+        VtyEvent (V.EvKey (V.KFun 9) [])   -> showKanbanList %= not
+        -- 在打开看板管理器的地方(例如F10按键)使用enterKanbanManager
+        VtyEvent (V.EvKey (V.KFun 10) []) -> enterKanbanManager  -- 而不是直接设置showKanbanManager
 
-      -- 笔记操作
-      VtyEvent (V.EvKey (V.KChar 'c') [V.MCtrl]) -> cloneNote st
-      VtyEvent (V.EvKey (V.KChar 'n') [V.MCtrl]) -> M.continue $ st & showDialog .~ True & dialogMode .~ ChoiceCreate
-      VtyEvent (V.EvKey V.KEnter [])              -> handleEnter st ev
-      VtyEvent (V.EvKey (V.KChar 'z') [V.MCtrl]) -> undoLastDelete st
-      VtyEvent (V.EvKey (V.KChar 'x') [V.MCtrl]) -> cutNote st
-      VtyEvent (V.EvKey (V.KChar 'v') [V.MCtrl]) -> pasteNote st
-      VtyEvent (V.EvKey (V.KChar 't') [V.MCtrl]) -> convertNoteToTodo st
-      VtyEvent (V.EvKey V.KDel [])     -> remove st
-      VtyEvent (V.EvKey (V.KChar 's') [V.MCtrl]) -> saveAndUpdateState st >>= M.continue
+        -- 笔记操作
+        VtyEvent (V.EvKey (V.KChar 'c') [V.MCtrl]) -> cloneNote 
+        VtyEvent (V.EvKey (V.KChar 'n') [V.MCtrl]) -> (showDialog .= True) >> (dialogMode .= ChoiceCreate)
+        VtyEvent (V.EvKey V.KEnter [])              -> handleEnter ev
+        VtyEvent (V.EvKey (V.KChar 'z') [V.MCtrl]) -> undoLastDelete
+        VtyEvent (V.EvKey (V.KChar 'x') [V.MCtrl]) -> cutNote
+        VtyEvent (V.EvKey (V.KChar 'v') [V.MCtrl]) -> pasteNote
+        VtyEvent (V.EvKey (V.KChar 't') [V.MCtrl]) -> convertNoteToTodo
+        VtyEvent (V.EvKey V.KDel [])     -> remove
+        VtyEvent (V.EvKey (V.KChar 's') [V.MCtrl]) -> saveAndUpdateState
 
-      -- 导航
-      VtyEvent (V.EvKey V.KDown []) -> navigateGrid st V.KDown
-      VtyEvent (V.EvKey V.KUp []) -> navigateGrid st V.KUp
-      VtyEvent (V.EvKey V.KLeft []) -> navigateGrid st V.KLeft
-      VtyEvent (V.EvKey V.KRight []) -> navigateGrid st V.KRight
+        -- 导航
+        VtyEvent (V.EvKey V.KDown []) -> navigateGrid V.KDown
+        VtyEvent (V.EvKey V.KUp []) -> navigateGrid V.KUp
+        VtyEvent (V.EvKey V.KLeft []) -> navigateGrid V.KLeft
+        VtyEvent (V.EvKey V.KRight []) -> navigateGrid V.KRight
 
-      -- 笔记小窗滚动
-      VtyEvent (V.EvKey (V.KChar 'j') []) -> scrollNoteContent st 1
+        -- 笔记小窗滚动
+        VtyEvent (V.EvKey (V.KChar 'j') []) -> scrollNoteContent 1
 
-      VtyEvent (V.EvKey (V.KChar 'k') []) -> scrollNoteContent st (-1)
+        VtyEvent (V.EvKey (V.KChar 'k') []) -> scrollNoteContent (-1)
 
-      -- 切换展示模式
-      VtyEvent (V.EvKey (V.KChar 'f') []) -> toggleNoteDisplayMode st
+        -- 切换展示模式
+        VtyEvent (V.EvKey (V.KChar 'f') []) -> toggleNoteDisplayMode
 
-      -- 上下视口滚动
-      VtyEvent (V.EvKey V.KUp [V.MCtrl]) -> M.vScrollBy (M.viewportScroll MainViewPort) (-1) >> M.continue st
-      VtyEvent (V.EvKey V.KDown [V.MCtrl]) -> M.vScrollBy (M.viewportScroll MainViewPort) 1 >> M.continue st
+        -- 上下视口滚动
+        VtyEvent (V.EvKey V.KUp [V.MCtrl]) -> M.vScrollBy (M.viewportScroll MainViewPort) (-1)
+        VtyEvent (V.EvKey V.KDown [V.MCtrl]) -> M.vScrollBy (M.viewportScroll MainViewPort) 1
 
-      -- 交换笔记
-      VtyEvent (V.EvKey V.KLeft [V.MCtrl]) -> swapNoteLeft st
-      VtyEvent (V.EvKey V.KRight [V.MCtrl]) -> swapNoteRight st
+        -- 交换笔记
+        VtyEvent (V.EvKey V.KLeft [V.MCtrl]) -> swapNoteLeft 
+        VtyEvent (V.EvKey V.KRight [V.MCtrl]) -> swapNoteRight 
 
-      -- 切换看板
-      VtyEvent (V.EvKey V.KPageUp [])   -> switchKanban st (-1)
-      VtyEvent (V.EvKey V.KPageDown []) -> switchKanban st 1
+        -- 切换看板
+        VtyEvent (V.EvKey V.KPageUp [])   -> switchKanban (-1)
+        VtyEvent (V.EvKey V.KPageDown []) -> switchKanban 1
 
-      -- 保存并退出
-      VtyEvent e | e == V.EvKey (V.KChar 'q') [V.MCtrl] || e == V.EvKey V.KEsc [] -> saveAndExit st
+        -- 保存并退出
+        VtyEvent e | e == V.EvKey (V.KChar 'q') [V.MCtrl] || e == V.EvKey V.KEsc [] -> saveAndExit
 
-      -- 默认情况
-      _ -> M.continue st
+        -- 默认情况
+        _ -> pure ()
 
 -- 添加渲染看板列表的函数
 kanbanListWidget :: AppState e Name -> Widget Name
@@ -349,7 +353,7 @@ appCursor st  | st^.dialogMode `L.elem` [NoteCreate,NoteEdit] = focusRingCursor 
 app :: M.App (AppState e Name) e Name
 app =
     M.App { M.appDraw = drawUi
-          , M.appStartEvent = return  -- 简单返回原始状态，首次导航时会计算布局
+          , M.appStartEvent = return ()  -- 简单返回原始状态，首次导航时会计算布局
           , M.appHandleEvent = appEvent
           , M.appAttrMap = const theMap
           , M.appChooseCursor = appCursor

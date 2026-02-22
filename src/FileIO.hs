@@ -47,12 +47,12 @@ getKanbanTitleFromPath path =
     else T.pack baseName
 
 -- 保存数据并退出应用
-saveAndExit :: AppState e Name -> EventM Name (Next (AppState e Name))
-saveAndExit st = do
+saveAndExit :: EventM Name (AppState e Name) ()
+saveAndExit = do
     -- 使用 saveAndUpdateState 函数来保存数据
-    _ <- saveAndUpdateState st
+    _ <- saveAndUpdateState
     -- 退出应用
-    M.halt st
+    M.halt
 
 -- 创建备份文件，添加~后缀，但避免对已经是备份的文件再次添加后缀
 createBackup :: FilePath -> IO ()
@@ -116,8 +116,9 @@ getKanbanData path = do
       error "Failed to parse kanban data file"
 
 
-saveAndUpdateState :: AppState e Name -> EventM Name (AppState e Name)
-saveAndUpdateState st = do
+saveAndUpdateState :: EventM Name (AppState e Name) ()
+saveAndUpdateState = do
+  st <- get
   -- 从状态中的 currentLocation 读取看板数量列表
   let lengthList = st ^. (notes . currentLocation . kanbanLengthList)
       -- 取原有文件信息列表，并用 _kanbanLengthList 中的数值更新每个文件的 _kanbanCount 字段
@@ -125,7 +126,6 @@ saveAndUpdateState st = do
   -- 如果有文件信息，则保存看板数据到各文件中
   unless (null newFileInfos) $
     liftIO $ saveKanbanDataToFiles newFileInfos (st ^. (notes . kanbanData))
-  return st
 
 
 -- 保存看板数据到多个文件

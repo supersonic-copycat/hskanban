@@ -36,7 +36,7 @@ module Actions (
 
 import Brick.Focus   ( focusGetCurrent, focusNext, focusPrev, focusRing, focusSetCurrent)
 import Brick.Forms ( handleFormEvent )
-import qualified Brick.Main             as M (continue, vScrollBy, viewportScroll, lookupViewport)
+import qualified Brick.Main             as M (vScrollBy, viewportScroll, lookupViewport)
 import Brick.Types
 import Data.List              as L (delete, elem, length, intercalate, findIndex, sortOn)
 import Data.Map               as M (findWithDefault, fromList)
@@ -55,6 +55,7 @@ import KbUtils
 import AppState
 import Layout
 import Lens.Micro
+import Lens.Micro.Mtl ((.=), (%=), (?=))
 
 syncedCurrentLocation :: Lens' Notes KanbanLocation
 syncedCurrentLocation = lens getter setter
@@ -66,39 +67,38 @@ syncedCurrentLocation = lens getter setter
               & currentKanban .~ newKanbanIndex
 
 -- 这部分开始保留 Actions.hs 中的其他函数
-onFormUpdate :: AppState e Name -> BrickEvent Name e -> EventM Name (Next (AppState e Name))
-onFormUpdate st ev =
-    handleFormEvent ev (st^.form) >>= (\f' -> M.continue $ syncAppStateFocus (st & form .~ f'))
+onFormUpdate :: BrickEvent Name e -> EventM Name (AppState e Name) ()
+onFormUpdate ev = do
+    zoom form  $ handleFormEvent ev
+    modify syncAppStateFocus
 
-onSave :: AppState e Name ->  BrickEvent Name e -> EventM Name (AppState e Name)
-onSave st ev =
-  case st^.dialogMode of
-    NoteCreate -> handleFormEvent ev (st^.form) >>=
-      (\f' -> do
-        -- 创建新笔记
+onSave ::  BrickEvent Name e -> EventM Name (AppState e Name) ()
+onSave ev = do
+  st <- get
+  case st ^. dialogMode of
+    NoteCreate -> do
+      st <- get
+      st' <- zoom form $ do
+        handleFormEvent ev
+        f' <- get
         let newNote = getFreeNote f' st False
-            -- 使用通用函数添加到当前看板
             updatedSt = addNoteToCurrentKanban st newNote
-                        & resetDialog
-                        & form .~ emptyForm
+                             & resetDialog
+                             & form .~ emptyForm
+        pure updatedSt
+      put st'
+      saveAndUpdateState
 
+    NoteEdit -> do
+      st <- get
+      zoom form $ handleFormEvent ev
+      -- 更新已有笔记
+      (notes . noteData . ix (st^.selectedIndex)) .= getFreeNote (st^.form) st True
+      modify resetDialog
+      editMode  .= False
+      form      .= emptyForm
         -- 保存到文件并返回更新后的状态
-        _ <- saveAndUpdateState updatedSt
-        return updatedSt)
-
-    NoteEdit -> handleFormEvent ev (st^.form) >>=
-      (\f' -> do
-        -- 更新已有笔记
-        let updatedSt = syncAppStateFocus $
-                st  & (notes . noteData . ix (st^.selectedIndex)) .~ getFreeNote f' st True
-                    & resetDialog
-                    & editMode  .~ False
-                    & form      .~ emptyForm
-
-        -- 保存到文件并返回更新后的状态
-        _ <- saveAndUpdateState updatedSt
-        return updatedSt)
-
+      modify syncAppStateFocus
     -- 修改 onSave 函数中的 TodoCreate 和 TodoEdit 分支
 
     -- 在 TodoCreate 分支中：
@@ -115,10 +115,11 @@ onSave st ev =
           updatedSt = addNoteToCurrentKanban st cleanedNote
                       & resetDialog
                       & resetTodo
+      put updatedSt
 
       -- 保存到文件并返回更新后的状态
-      _ <- saveAndUpdateState updatedSt
-      return updatedSt
+      _ <- saveAndUpdateState
+      return ()
 
     -- 在 TodoEdit 分支中：
     TodoEdit -> do
@@ -135,81 +136,90 @@ onSave st ev =
                     & resetDialog
                     & resetTodo
                     & editMode .~ False
-
+      put updatedSt
       -- 保存到文件并返回更新后的状态
-      _ <- saveAndUpdateState updatedSt
-      return updatedSt
+      _ <- saveAndUpdateState
+      return ()
 
     KanbanCreate -> do
       -- 创建新看板，使用带位置计算的版本
-      let updatedSt = createNewKanbanWithPosition st
-
+      --let updatedSt = createNewKanbanWithPosition st
+      modify createNewKanbanWithPosition
       -- 保存到文件并返回更新后的状态
-      _ <- saveAndUpdateState updatedSt
-      return updatedSt
+      _ <- saveAndUpdateState
+      return ()
 
-    _ -> return st
+    _ -> return ()
 
-handleTypingEvents :: AppState e Name -> BrickEvent Name e -> V.Event -> EventM Name (Next (AppState e Name) )
-handleTypingEvents st ev e =
+handleTypingEvents :: BrickEvent Name e -> V.Event -> EventM Name (AppState e Name) ()
+handleTypingEvents ev e = do
+  st <- get
   case st^.dialogMode of
-    ChoiceCreate  | st^.showDialog -> M.continue $ st & dialogMode .~ (st^.dialogSelect)
-                  | otherwise -> M.continue st
-    TodoCreate    | st^.showDialog -> handleToDoEditEvents st ev e
-                  | otherwise -> M.continue st
-    TodoEdit      | st^.showDialog -> handleToDoEditEvents st ev e
-                  | otherwise -> M.continue st
-    NoteCreate    -> onFormUpdate st ev
-    NoteEdit      -> onFormUpdate st ev
-    KanbanCreate  | st^.showDialog -> handleKanbanEditEvents st ev e  -- 需要实现这个函数
-                  | otherwise -> M.continue st
+    ChoiceCreate  | st^.showDialog -> dialogMode .= (st^.dialogSelect)
+                  | otherwise -> pure ()
+    TodoCreate    | st^.showDialog -> handleToDoEditEvents ev e
+                  | otherwise -> pure ()
+    TodoEdit      | st^.showDialog -> handleToDoEditEvents ev e
+                  | otherwise -> pure ()
+    NoteCreate    -> onFormUpdate ev
+    NoteEdit      -> onFormUpdate ev
+    KanbanCreate  | st^.showDialog -> handleKanbanEditEvents ev e  -- 需要实现这个函数
+                  | otherwise -> pure ()
 
-handleEnter :: AppState e Name -> BrickEvent Name e -> EventM Name (Next (AppState e Name))
-handleEnter st ev =
+handleEnter :: BrickEvent Name e -> EventM Name (AppState e Name)()
+handleEnter ev = do
+  st <- get
   case st^.dialogMode of
-    ChoiceCreate | st^.showDialog -> M.continue $ st & dialogMode .~ (st^.dialogSelect)
-                 | otherwise -> M.continue $ st  & dialogMode .~ getDialogMode st & setFormState
-    TodoCreate   -> handleTaskEdit st
-    TodoEdit     -> handleTaskEdit st
-    NoteCreate   -> onFormUpdate st ev
-    NoteEdit     -> onFormUpdate st ev
-    KanbanCreate -> M.continue st
+    ChoiceCreate | st^.showDialog -> dialogMode .= (st^.dialogSelect)
+                 | otherwise -> do
+                  dialogMode .= getDialogMode st
+                  modify setFormState
+    TodoCreate   -> handleTaskEdit
+    TodoEdit     -> handleTaskEdit
+    NoteCreate   -> onFormUpdate ev
+    NoteEdit     -> onFormUpdate ev
+    KanbanCreate -> pure ()
 
-handleTab :: AppState e Name -> BrickEvent Name e -> EventM Name (Next (AppState e Name))
-handleTab st ev =
+handleTab :: BrickEvent Name e -> EventM Name (AppState e Name)()
+handleTab ev = do
+  st <- get
   case st^.dialogMode of
-    ChoiceCreate  | (st^.dialogSelect) == NoteCreate -> M.continue $ st & dialogSelect .~ TodoCreate
-                  | (st^.dialogSelect) == TodoCreate -> M.continue $ st & dialogSelect .~ KanbanCreate
-                  | otherwise -> M.continue $ st & dialogSelect .~ NoteCreate
-    TodoCreate  -> M.continue $ syncAppStateFocus $ handleFocus st
-    TodoEdit    -> M.continue $ syncAppStateFocus $ handleFocus st
-    NoteCreate  -> onFormUpdate st ev
-    NoteEdit    -> onFormUpdate st ev
-    KanbanCreate -> M.continue st
+    ChoiceCreate  | (st^.dialogSelect) == NoteCreate -> dialogSelect .= TodoCreate
+                  | (st^.dialogSelect) == TodoCreate -> dialogSelect .= KanbanCreate
+                  | otherwise -> dialogSelect .= NoteCreate
+    TodoCreate  -> modify $ syncAppStateFocus . handleFocus
+    TodoEdit    -> modify $ syncAppStateFocus . handleFocus
+    NoteCreate  -> onFormUpdate ev
+    NoteEdit    -> onFormUpdate ev
+    KanbanCreate -> pure ()
 
-handleShiftTab :: AppState e Name -> BrickEvent Name e -> EventM Name (Next (AppState e Name))
-handleShiftTab st ev =
+handleShiftTab :: BrickEvent Name e -> EventM Name (AppState e Name)()
+handleShiftTab ev = do
+  st <- get
   case st^.dialogMode of
-    ChoiceCreate  | (st^.dialogSelect) == KanbanCreate -> M.continue $ st & dialogSelect .~ TodoCreate
-                  | (st^.dialogSelect) == TodoCreate -> M.continue $ st & dialogSelect .~ NoteCreate
-                  | otherwise -> M.continue $ st & dialogSelect .~ KanbanCreate
-    TodoCreate  -> M.continue $ syncAppStateFocus $ handleFocusPrev st
-    TodoEdit    -> M.continue $ syncAppStateFocus $ handleFocusPrev st
-    NoteCreate  -> onFormUpdate st ev
-    NoteEdit    -> onFormUpdate st ev
-    KanbanCreate -> M.continue st
+    ChoiceCreate  | (st^.dialogSelect) == KanbanCreate -> dialogSelect .= TodoCreate
+                  | (st^.dialogSelect) == TodoCreate -> dialogSelect .= NoteCreate
+                  | otherwise -> dialogSelect .= KanbanCreate
+    TodoCreate  -> modify $ syncAppStateFocus . handleFocusPrev
+    TodoEdit    -> modify $ syncAppStateFocus . handleFocusPrev
+    NoteCreate  -> onFormUpdate ev
+    NoteEdit    -> onFormUpdate ev
+    KanbanCreate -> pure ()
 
-select :: AppState e Name -> Int -> EventM n (Next (AppState e Name))
-select st by = M.continue $
-                syncAppStateFocus $
-                st  & (notes . noteData . ix (st^.selectedIndex) . selected)  %~ not
-                    & selectedIndex .~ nextSelIndex
-                    & (notes . noteData . ix nextSelIndex  . selected)  %~ not
-  where nextSelIndex = moveSelect by (L.length (st^.(notes . noteData))) (st^.selectedIndex)
+select :: Int -> EventM n (AppState e Name)()
+select by = do
+  st <- get
+  (notes . noteData . ix (st^.selectedIndex) . selected)  %= not
+  selectedIndex .= nextSelIndex st
+  (notes . noteData . ix (nextSelIndex st)  . selected)  %= not
+  modify syncAppStateFocus
+  where nextSelIndex st = moveSelect by (L.length (st^.(notes . noteData))) (st^.selectedIndex)
 
 -- 替换 remove 函数实现，直接使用 syncAndSave
-remove :: AppState e Name -> EventM Name (Next (AppState e Name))
-remove st | not (st^.showDialog) = do
+remove :: EventM Name (AppState e Name) ()
+remove = do
+  st <- get
+  if (st^.showDialog) then pure () else do
             -- 获取被删除的笔记，确保选中状态为 False
             let idx = st^.selectedIndex
                 deletedNote = case st^.notes.noteData ^? ix idx of
@@ -217,43 +227,42 @@ remove st | not (st^.showDialog) = do
                                 Just note -> Just (note & selected .~ False)
 
             -- 更新状态，删除选定笔记，保存删除的笔记信息
-            let updatedSt = st & (notes . noteData) .~ removeNote st
-                              & (notes . totalNotes) %~ subtract 1
-                              & lastDeletedNote .~ deletedNote
-                              & (lastDeletedKanbanIndex
-                                 ?~ getCurrentKanbanIndex (st ^. notes . currentLocation))
+            (notes . noteData) .= removeNote st
+            (notes . totalNotes) %= subtract 1
+            lastDeletedNote .= deletedNote
+            lastDeletedKanbanIndex ?= getCurrentKanbanIndex (st ^. notes . currentLocation)
 
             -- 使用 syncAndSave 函数同步状态并保存
-            syncAndSave updatedSt
-          | otherwise = M.continue st
+            syncAndSave
 
 -- 替换 onExit 函数实现，使用 syncNotesToKanban
-onExit :: AppState e Name -> EventM Name (AppState e Name)
-onExit st = do
+onExit :: EventM Name (AppState e Name) ()
+onExit = do
     -- 清除笔记的选中状态
-    let cleanedSt = st & (notes.noteData.each.selected) .~ False
+    (notes.noteData.each.selected) .= False
 
-    -- 同步数据并保存
-    let syncedSt = syncNotesToKanban cleanedSt
-    saveAndUpdateState syncedSt
+    ---- 同步数据并保存
+    modify syncNotesToKanban
+    saveAndUpdateState
 
 -- 定义 unselect 函数来清除一个笔记的选中状态
 unselect :: Note -> Note
 unselect note = note & selected .~ False
 
 -- 替换 cloneNote 函数实现，使用 syncAndSave
-cloneNote :: AppState e Name -> EventM Name (Next (AppState e Name))
-cloneNote st
-  | st^.selectedIndex < 0 = M.continue st  -- 没有选中笔记时不执行操作
-  | otherwise =
+cloneNote :: EventM Name (AppState e Name) ()
+cloneNote = do
+  st <- get
+  if st^.selectedIndex < 0 then pure ()-- 没有选中笔记时不执行操作
+    else
       case st^.(notes.noteData) ^? ix (st^.selectedIndex) of
-        Nothing -> M.continue st
-        Just n ->
+        Nothing -> pure ()
+        Just n -> do
           -- 创建笔记副本（确保未被选中）
           let clonedNote = n & selected .~ False
               -- 使用通用函数添加到当前看板
-              updatedSt = addNoteToCurrentKanban st clonedNote
-          in syncAndSave updatedSt  -- 同步并保存
+          modify $ \st' -> addNoteToCurrentKanban st' clonedNote
+          syncAndSave -- 同步并保存
 
 removeNote :: AppState e n -> [Note]
 removeNote st = removeItem (st^. (notes . noteData)) (st^.(notes . noteData) ^? ix (st^.selectedIndex))
@@ -371,29 +380,29 @@ handleFocusPrev st = prevFocus
                                              & (notes . focusEdit) .~ focusSetCurrent TaskEdit defaultTaskFocus
                   | otherwise = st & (notes . focusEdit) %~ focusPrev
 
-handleTaskEdit :: AppState e Name -> EventM n (Next (AppState e Name))
-handleTaskEdit st = case fromMaybe None $ focusGetCurrent (st^.notes.focusEdit) of
-    TaskEdit  | st^.notes.taskEditMode ->
-                -- 编辑现有任务的情况
-                M.continue $
-                  syncAppStateFocus $
+handleTaskEdit :: EventM n (AppState e Name)()
+handleTaskEdit = do
+  st <- get
+  case fromMaybe None $ focusGetCurrent (st^.notes.focusEdit) of
+    TaskEdit  | st^.notes.taskEditMode -> do
                   let
                     -- 获取当前任务的缩进级别
                     currentTask = (st^.notes.tempTodoNote.tasks) !! (st^.notes.tempTodoNote.selectedTaskIndex)
                     currentLevel = _level currentTask
                     -- 创建新任务但保持原来的缩进级别
                     newTask = getTask st False & level .~ currentLevel
-                  in
-                  st  & (notes . tempTodoNote . tasks . ix (st^.notes.tempTodoNote.selectedTaskIndex)) .~ newTask
-                      & (notes . taskEdit)  .~ emptyEditor TaskEdit
-                      -- 不修改selectedTaskIndex，保持焦点在原来的任务上
-                      & (notes . taskEditLabel) .~ "New Task"
-                      & (notes . taskEditMode)  .~ False
-                      -- 确保焦点回到任务列表
-                      & (notes . focusEdit)  .~ focusSetCurrent Tasks (focusRing [Tasks])
-                      -- 确保任务保持选中状态
-                      & setTaskSelected
-              | otherwise ->
+                  (notes . tempTodoNote . tasks . ix (st^.notes.tempTodoNote.selectedTaskIndex)) .= newTask
+                  (notes . taskEdit)  .= emptyEditor TaskEdit
+                  -- 不修改selectedTaskIndex，保持焦点在原来的任务上
+                  (notes . taskEditLabel) .= "New Task"
+                  (notes . taskEditMode)  .= False
+                  -- 确保焦点回到任务列表
+                  (notes . focusEdit)  .= focusSetCurrent Tasks (focusRing [Tasks])
+                  -- 确保任务保持选中状态
+                  modify setTaskSelected
+                  -- 编辑现有任务的情况
+                  modify syncAppStateFocus
+              | otherwise -> do
                   -- 创建新任务的情况
                   let newTask = getTask st False
                       currentTasks = st^.notes.tempTodoNote.tasks
@@ -407,25 +416,23 @@ handleTaskEdit st = case fromMaybe None $ focusGetCurrent (st^.notes.focusEdit) 
                           in before ++ [newTask] ++ after
                         -- 否则添加到列表末尾
                         Nothing -> currentTasks ++ [newTask]
-                  in M.continue $
-                     syncAppStateFocus $
-                     st  & (notes . tempTodoNote . tasks) .~ updatedTasks
-                         & (notes . taskEdit) .~ emptyEditor TaskEdit
-                         -- 插入完成后重置插入位置
-                         & (notes . insertTaskIndex) .~ Nothing
-                         -- 保持焦点在任务输入框上，便于继续添加任务
-                         & (notes . focusEdit)  .~ focusSetCurrent TaskEdit defaultTaskFocus
+                  (notes . tempTodoNote . tasks) .= updatedTasks
+                  (notes . taskEdit) .= emptyEditor TaskEdit
+                   -- 插入完成后重置插入位置
+                  (notes . insertTaskIndex) .= Nothing
+                  -- 保持焦点在任务输入框上，便于继续添加任务
+                  (notes . focusEdit)  .= focusSetCurrent TaskEdit defaultTaskFocus
+                  modify syncAppStateFocus
 
-    Tasks ->
+    Tasks -> do
+              (notes . taskEditLabel) .= "Edit Task"
+              (notes . taskEdit)      .= editor TaskEdit Nothing (getSelectedTaskContent st)
+              (notes . focusEdit)     .= focusSetCurrent TaskEdit defaultTaskFocus
+              (notes . taskEditMode)  .= True
             -- 从任务列表进入编辑模式
-            M.continue $
-              syncAppStateFocus $
-              st  & (notes . taskEditLabel) .~ "Edit Task"
-                  & (notes . taskEdit)      .~ editor TaskEdit Nothing (getSelectedTaskContent st)
-                  & (notes . focusEdit)     .~ focusSetCurrent TaskEdit defaultTaskFocus
-                  & (notes . taskEditMode)  .~ True
+              modify syncAppStateFocus
 
-    _ -> M.continue st
+    _ -> pure ()
 
 -- setTaskSelected 只设置高亮，不依赖 X 的状态
 setTaskSelected :: AppState e n -> AppState e n
@@ -504,36 +511,40 @@ swapList xs (i,j) =
   in replaceAt j elemI xs'
 
 -- 替换 swapNoteLeft 函数实现，使用 syncAndSave
-swapNoteLeft :: AppState e Name -> EventM Name (Next (AppState e Name))
-swapNoteLeft st =
+swapNoteLeft :: EventM Name (AppState e Name) ()
+swapNoteLeft = do
+  st <- get
   let idx = st^.selectedIndex
       notesList = st^.notes.noteData
-  in if idx > 0 then  -- 确保可以向左交换
+  if idx > 0 then do -- 确保可以向左交换
        let newNotes = swapList notesList (idx, idx - 1)
            st' = st & (notes . noteData) .~ newNotes
                     & selectedIndex .~ (idx - 1)
-       in syncAndSave st'
+       put st'
+       syncAndSave
       else
-       M.continue st  -- 不做改变
+       pure () -- 不做改变
 
 -- 替换 swapNoteRight 函数实现，使用 syncAndSave
-swapNoteRight :: AppState e Name -> EventM Name (Next (AppState e Name))
-swapNoteRight st =
+swapNoteRight :: EventM Name (AppState e Name) ()
+swapNoteRight = do
+  st <- get
   let idx = st^.selectedIndex
       notesList = st^.notes.noteData
       len = L.length notesList
-  in if idx >= 0 && idx < len - 1 then  -- 确保可以向右交换
+  if idx >= 0 && idx < len - 1 then do -- 确保可以向右交换
        let newNotes = swapList notesList (idx, idx + 1)
            st' = st & (notes . noteData) .~ newNotes
                     & selectedIndex .~ (idx + 1)
-       in syncAndSave st'
+       put st'
+       syncAndSave
       else
-       M.continue st  -- 不做改变
+       pure () -- 不做改变
 
 -- 处理看板编辑相关的事件
-handleKanbanEditEvents :: AppState e Name -> BrickEvent Name e -> V.Event -> EventM Name (Next (AppState e Name))
-handleKanbanEditEvents st _ e =
-  handleEventLensed st kanbanTitleEditor E.handleEditorEvent e >>= M.continue
+handleKanbanEditEvents :: BrickEvent Name e -> V.Event -> EventM Name (AppState e Name) ()
+handleKanbanEditEvents _ e =
+  zoom kanbanTitleEditor $ E.handleEditorEvent (VtyEvent e)
 
 -- 创建新看板的辅助函数
 createNewKanban :: AppState e Name -> AppState e Name
@@ -545,48 +556,52 @@ resetKanbanEdit st =
   st & kanbanTitleEditor .~ emptyEditor KanbanTitleField
      & kanbanFocus .~ focusRing [KanbanTitleField]
 
-switchKanban :: AppState e Name -> Int -> EventM Name (Next (AppState e Name))
-switchKanban st direction = do
+switchKanban :: Int -> EventM Name (AppState e Name) ()
+switchKanban direction = do
+  st <- get
   -- 修改判断条件，排除showKanbanManager的情况
   if (st^.editMode || st^.showDialog) && not (st^.showKanbanManager)
-    then M.continue st
+    then pure ()
     else do
       let kanbanCount = length (st^.notes.kanbanData.kanbans)
 
       -- 如果没有看板或者只有一个看板，保持不变
       if kanbanCount <= 1
-        then M.continue st
+        then pure ()
         else do
           -- 计算新的看板索引（循环）
           let currentKanbanIdx = getCurrentKanbanIndex (st^.notes.currentLocation)
               newKanbanIdx = (currentKanbanIdx + direction) `mod` kanbanCount
 
           -- 同时更新kanbanManagerFocus（如果在管理模式下）
-          let stWithFocus = if st^.showKanbanManager
-                            then st & kanbanManagerFocus .~ newKanbanIdx
-                            else st
+          if st^.showKanbanManager
+              then kanbanManagerFocus .= newKanbanIdx
+              else pure ()
 
           -- 最后在switchToKanban中重置视口位置
-          switchToKanban stWithFocus newKanbanIdx
+          switchToKanban newKanbanIdx
 
 -- 替换 pasteNote 函数实现，使用 syncAndSave
-pasteNote :: AppState e Name -> EventM Name (Next (AppState e Name))
-pasteNote st =
+pasteNote :: EventM Name (AppState e Name) ()
+pasteNote = do
+  st <- get
   case st^.clipboard of
-    [] -> M.continue st  -- 剪贴板为空
+    [] -> pure () -- 剪贴板为空
     clipboardNotes -> do
       -- 将剪贴板中的笔记添加到当前看板
       let updatedSt = addNotesToKanban st (st^.notes.currentKanban) clipboardNotes True
                       & clipboard .~ []  -- 清空剪贴板
 
       -- 使用 syncAndSave 函数同步状态并保存
-      syncAndSave updatedSt
+      put updatedSt
+      syncAndSave
 
 -- 替换 cutNote 函数实现，使用 syncAndSave
-cutNote :: AppState e Name -> EventM Name (Next (AppState e Name))
-cutNote st =
+cutNote :: EventM Name (AppState e Name) ()
+cutNote = do
+  st <- get
   case st^.selectedIndex of
-    -1 -> M.continue st  -- 没有选中笔记
+    -1 -> pure ()  -- 没有选中笔记
     idx -> do
       let selectedNote = (st^.notes.noteData) !! idx
           -- 从列表中移除笔记
@@ -599,15 +614,16 @@ cutNote st =
           updatedSt = st & notes.noteData .~ updatedNotes
                          & notes.totalNotes %~ subtract 1
                          & clipboard %~ (clipboardNote :)  -- 添加到剪贴板
-
+      put updatedSt
       -- 使用 syncAndSave 函数同步状态并保存
-      syncAndSave updatedSt
+      syncAndSave
 
 -- 修改 handleToDoEditEvents 函数，使焦点随着滚动移动
-handleToDoEditEvents :: AppState e Name -> BrickEvent Name e -> V.Event -> EventM Name (Next (AppState e Name))
-handleToDoEditEvents st ev e =
+handleToDoEditEvents :: BrickEvent Name e -> V.Event -> EventM Name (AppState e Name) ()
+handleToDoEditEvents ev e = do
+  st <- get
   case e of
-    V.EvKey (V.KChar 'u') [V.MCtrl] -> togglePackTask st
+    V.EvKey (V.KChar 'u') [V.MCtrl] -> togglePackTask
     -- 处理向下滚动，滚动视口的同时移动焦点
     V.EvKey V.KDown [] -> do
       -- 滚动视口
@@ -626,9 +642,7 @@ handleToDoEditEvents st ev e =
           updatedSt = if nextIdx /= currentIdx
                       then updateSelectedTaskIndex True (const nextIdx) st
                       else st
-
-      -- 返回修改后的状态
-      M.continue updatedSt
+      put updatedSt
 
     -- 处理向上滚动，滚动视口的同时移动焦点
     V.EvKey V.KUp [] -> do
@@ -647,11 +661,10 @@ handleToDoEditEvents st ev e =
           updatedSt = if nextIdx /= currentIdx
                       then updateSelectedTaskIndex True (const nextIdx) st
                       else st
+      -- 返回修改后的状态 (???)
+      put updatedSt
 
-      -- 返回修改后的状态
-      M.continue updatedSt
-
-    V.EvKey V.KIns [] ->
+    V.EvKey V.KIns [] -> do
       let currentIndex = st^.notes.tempTodoNote.selectedTaskIndex
           -- 使用 Task.hs 中定义的 emptyTask 而不是手动构造不完整的 Task
           newTask = emptyTask
@@ -671,44 +684,42 @@ handleToDoEditEvents st ev e =
               (currentTasks ++ [taskWithLevel], L.length currentTasks)
           stWithNewTask = st & notes.tempTodoNote.tasks .~ updatedTasks
                              & updateSelectedTaskIndex True (const newSelectedIdx)
-      in M.continue stWithNewTask
+      put stWithNewTask
 
     -- 其余处理分支维持不变...
-    V.EvKey V.KUp [V.MCtrl] ->
+    V.EvKey V.KUp [V.MCtrl] -> do
       let currentIndex = st^.notes.tempTodoNote.selectedTaskIndex
           currentTasks = st^.notes.tempTodoNote.tasks
-      in
         -- 只在有选中任务且不是第一个任务时执行交换
-        if currentIndex > 0 then
+      if currentIndex > 0 then do
           let
             -- 使用之前定义的swapList函数交换任务
             updatedTasks = swapList currentTasks (currentIndex, currentIndex - 1)
             -- 更新任务列表，保持焦点在同一个任务上（现在位置上移了）
             stWithSwappedTask = st & notes.tempTodoNote.tasks .~ updatedTasks
                                   & updateSelectedTaskIndex True (const (currentIndex - 1))
-          in M.continue stWithSwappedTask
+          put stWithSwappedTask
         else
           -- 如果是第一个任务，则不做任何改变
-          M.continue st
+          pure ()
 
     -- 使用ctrl+Up/Down增加条目交换位置一致性
-    V.EvKey V.KDown [V.MCtrl] ->
+    V.EvKey V.KDown [V.MCtrl] -> do
       let currentIndex = st^.notes.tempTodoNote.selectedTaskIndex
           currentTasks = st^.notes.tempTodoNote.tasks
           taskCount = L.length currentTasks
-      in
-        -- 只在有选中任务且不是最后一个任务时执行交换
-        if currentIndex >= 0 && currentIndex < taskCount - 1 then
+      -- 只在有选中任务且不是最后一个任务时执行交换
+      if currentIndex >= 0 && currentIndex < taskCount - 1 then do
           let
             -- 使用之前定义的swapList函数交换任务
             updatedTasks = swapList currentTasks (currentIndex, currentIndex + 1)
             -- 更新任务列表，保持焦点在同一个任务上（现在位置下移了）
             stWithSwappedTask = st & notes.tempTodoNote.tasks .~ updatedTasks
                                   & updateSelectedTaskIndex True (const (currentIndex + 1))
-          in M.continue stWithSwappedTask
+          put stWithSwappedTask
         else
           -- 如果是最后一个任务，则不做任何改变
-          M.continue st
+          pure ()
 
     -- 增加任务缩进级别（使用Ctrl+右箭头）- 简化版本，无需检查上一行
     V.EvKey V.KRight [V.MCtrl] -> do
@@ -716,7 +727,7 @@ handleToDoEditEvents st ev e =
           currentTasks = st^.notes.tempTodoNote.tasks
 
       -- 确保有选中的任务且索引有效
-      if currentIdx >= 0 && currentIdx < length currentTasks then
+      if currentIdx >= 0 && currentIdx < length currentTasks then do
         let
             -- 获取当前任务
             currentTask = currentTasks !! currentIdx
@@ -732,10 +743,9 @@ handleToDoEditEvents st ev e =
             -- 更新应用状态 - 这里确保重新设置当前任务的高亮状态
             updatedSt = st & notes.tempTodoNote.tasks .~ updatedTasks
                           & updateSelectedTaskIndex True (const currentIdx)
-        in
-          M.continue updatedSt
+        put updatedSt
       else
-        M.continue st
+        pure ()
 
     -- 类似地修改 Ctrl+左箭头部分：
     V.EvKey V.KLeft [V.MCtrl] -> do
@@ -743,7 +753,7 @@ handleToDoEditEvents st ev e =
           currentTasks = st^.notes.tempTodoNote.tasks
 
       -- 确保有选中的任务且索引有效
-      if currentIdx >= 0 && currentIdx < length currentTasks then
+      if currentIdx >= 0 && currentIdx < length currentTasks then do
         let
             -- 获取当前任务
             currentTask = currentTasks !! currentIdx
@@ -759,18 +769,18 @@ handleToDoEditEvents st ev e =
             -- 更新应用状态 - 这里确保重新设置当前任务的高亮状态
             updatedSt = st & notes.tempTodoNote.tasks .~ updatedTasks
                           & updateSelectedTaskIndex True (const currentIdx)
-        in
-          M.continue updatedSt
+        put updatedSt
       else
-        M.continue st
+        pure ()
     -- 其他事件按原来的逻辑处理
-    _ -> M.continue =<< case fromMaybe None $ focusGetCurrent (st^.notes.focusEdit) of
-           TaskEdit  -> handleEventLensed st (notes . taskEdit) E.handleEditorEvent e
-           TaskTitle -> handleEventLensed st (notes . taskTitle) E.handleEditorEvent e
-           Tasks     -> return $ syncAppStateFocus $ handleTaskEvents st e
-           Checkbox  -> return $ st & (notes . tempTodoNote . highlighted) %~ not
-                                    & (notes . tempTodoNote . checkBoxSelected) .~ True
-           _ -> return st
+    _ -> case fromMaybe None $ focusGetCurrent (st^.notes.focusEdit) of
+           TaskEdit  -> zoom (notes . taskEdit) $ E.handleEditorEvent $ VtyEvent e
+           TaskTitle -> zoom (notes . taskTitle) $ E.handleEditorEvent $ VtyEvent e
+           Tasks     -> modify $ syncAppStateFocus . (\st' -> handleTaskEvents st' e)
+           Checkbox  -> do
+                (notes . tempTodoNote . highlighted) %= not
+                (notes . tempTodoNote . checkBoxSelected) .= True
+           _ -> pure ()
 
 -- 通用函数：向指定看板添加一个或多个笔记
 -- 参数：
@@ -820,16 +830,17 @@ addNoteToCurrentKanban :: AppState e Name -> Note -> AppState e Name
 addNoteToCurrentKanban st note =
   addNoteToKanban st (st^.notes.currentKanban) note True
 -- 修改 convertNoteToTodo 函数
-convertNoteToTodo :: AppState e Name -> EventM Name (Next (AppState e Name))
-convertNoteToTodo st =
+convertNoteToTodo :: EventM Name (AppState e Name)()
+convertNoteToTodo = do
+  st <- get
   case st^.selectedIndex of
-    -1 -> M.continue st
+    -1 -> pure ()
     idx ->
       case (st^.notes.noteData) !! idx of
         note@Note{_mode = FreeNote} -> do
           let noteContent = note^.content
               lines = T.splitOn (T.pack "\n") noteContent
-              tasks = [ Task { _task = line, _status = False, _selectedTask = False, _subTasks = [], _level = 0 }
+              tasks = [ Task { _task = line, _status = False, _selectedTask = False, _subTasks = [], _level = 0 , _packed = False}
                       | line <- lines, not (T.null (T.strip line)) ]
 
           let todoNote = Note {
@@ -844,31 +855,32 @@ convertNoteToTodo st =
               }
 
           -- 取消原笔记的选中状态
-          let stWithDeselectedNote = st & (notes . noteData . ix idx . selected) .~ False
+          --let stWithDeselectedNote = st & (notes . noteData . ix idx . selected) .~ False
+          (notes . noteData . ix idx . selected) .= False
+
               -- 使用通用函数添加新笔记并设置焦点
-              finalSt = addNoteToCurrentKanban stWithDeselectedNote todoNote
+          modify $ \st' -> addNoteToCurrentKanban st' todoNote
 
           -- 如果有持久化文件，保存修改
-          _ <- saveAndUpdateState finalSt
+          saveAndUpdateState
 
-          M.continue finalSt
-
-        _ -> M.continue st  -- 如果不是自由笔记，不做任何修改
+        _ -> pure () -- 如果不是自由笔记，不做任何修改
 
 -- 选择看板
-kanbanManagerSelect :: AppState e Name -> Int -> EventM Name (Next (AppState e Name))
+kanbanManagerSelect :: AppState e Name -> Int -> EventM Name (AppState e Name)()
 kanbanManagerSelect st delta =
   let kanbanList = _kanbans (st^.notes.kanbanData)  -- 修正：先获取 kanbanData，再访问 _kanbans
       currentIdx = st^.kanbanManagerFocus
       newIdx = max 0 (min (length kanbanList - 1) (currentIdx + delta))
-  in M.continue $ st & kanbanManagerFocus .~ newIdx
+  in kanbanManagerFocus .= newIdx
 
-swapKanban :: AppState e Name -> Int -> Int -> EventM Name (Next (AppState e Name))
-swapKanban st idxA idxB =
+swapKanban :: Int -> Int -> EventM Name (AppState e Name)()
+swapKanban idxA idxB = do
+  st <- get
   let kanbanList = _kanbans (st^.notes.kanbanData)
-  in if idxA < 0 || idxB < 0 || idxA >= length kanbanList || idxB >= length kanbanList || Prelude.null kanbanList
-     then M.continue st
-     else
+  if idxA < 0 || idxB < 0 || idxA >= length kanbanList || idxB >= length kanbanList || Prelude.null kanbanList
+     then pure ()
+     else do
        -- 获取当前查看的看板索引
        let currentKanbanIdx = getCurrentKanbanIndex (st^.notes.currentLocation)
 
@@ -898,30 +910,32 @@ swapKanban st idxA idxB =
                 | otherwise = st ^. kanbanManagerFocus
 
            -- 更新应用状态
-           baseUpdatedState = st & notes.kanbanData .~ updatedKanbanData
-                                & notes.syncedCurrentLocation .~ newLocation  -- 使用同步镜头
-                                & notes.noteData .~ newCurrentNotes  -- 更新当前显示的笔记
-                                & notes.totalNotes .~ length newCurrentNotes
-                                & kanbanManagerFocus .~ newManagerFocus
-                                & selectedIndex .~ (if Prelude.null newCurrentNotes then -1 else 0)
+       notes.kanbanData .= updatedKanbanData
+       notes.syncedCurrentLocation .= newLocation  -- 使用同步镜头
+       notes.noteData .= newCurrentNotes  -- 更新当前显示的笔记
+       notes.totalNotes .= length newCurrentNotes
+       kanbanManagerFocus .= newManagerFocus
+       selectedIndex .= (if Prelude.null newCurrentNotes then -1 else 0)
+       modify syncAppStateFocus
 
-       in M.continue $ syncAppStateFocus baseUpdatedState
 
-swapKanbanUp :: AppState e Name -> EventM Name (Next (AppState e Name))
-swapKanbanUp st =
+swapKanbanUp :: EventM Name (AppState e Name)()
+swapKanbanUp = do
+  st <- get
   let idx = st^.kanbanManagerFocus
-  in if idx <= 0
-     then M.continue st
-     else swapKanban st (idx - 1) idx
+  if idx <= 0
+     then pure ()
+     else swapKanban (idx - 1) idx
 
-swapKanbanDown :: AppState e Name -> EventM Name (Next (AppState e Name))
-swapKanbanDown st =
+swapKanbanDown :: EventM Name (AppState e Name)()
+swapKanbanDown = do
+  st <- get
   let idx = st^.kanbanManagerFocus
       kanbans = _kanbans (st^.notes.kanbanData)
       maxIdx = length kanbans - 1
-  in if idx >= maxIdx
-     then M.continue st
-     else swapKanban st idx (idx + 1)
+  if idx >= maxIdx
+     then pure ()
+     else swapKanban idx (idx + 1)
 -- 交换列表中的两个元素
 swapElements :: Int -> Int -> [a] -> [a]
 swapElements i j xs
@@ -952,8 +966,9 @@ initKanbanEditor :: Text -> Name -> Editor Text Name
 initKanbanEditor text name = editor name (Just 1) text
 
 -- 保存看板标题
-saveKanbanTitle :: AppState e Name -> EventM Name (AppState e Name)
-saveKanbanTitle st = do
+saveKanbanTitle :: EventM Name (AppState e Name) ()
+saveKanbanTitle = do
+  st <- get
   let idx = st^.kanbanManagerFocus
       kanbans = _kanbans (st^.notes.kanbanData)  -- 修正：先获取 kanbanData，再访问 _kanbans
       editorContent = getEditContents (st^.kanbanEditor)
@@ -967,22 +982,23 @@ saveKanbanTitle st = do
       -- 更新看板数据
       updatedKanbanData = (st^.notes.kanbanData) { _kanbans = updatedKanbans }
       -- 使用记录语法更新 _kanbans 字段
-      updatedState = st & notes.kanbanData .~ updatedKanbanData
-                       & editingKanbanTitle .~ False
+  notes.kanbanData .= updatedKanbanData
+  editingKanbanTitle .= False
 
   -- 如果有持久化文件，则保存看板数据
 
-  saveAndUpdateState updatedState
+  saveAndUpdateState
 
 -- 在 Actions.hs 中添加这个函数
 
 -- | 删除指定索引的看板
-deleteKanbanAtIndex :: AppState e Name -> Int -> EventM Name (Next (AppState e Name))
+deleteKanbanAtIndex :: Int -> EventM Name (AppState e Name)()
 deleteKanbanAtIndex = deleteKanbanWithPosition  -- 直接调用新函数
 
 -- 使用通用的 addNoteToKanban 函数重构恢复最近删除笔记的函数
-undoLastDelete :: AppState e Name -> EventM Name (Next (AppState e Name))
-undoLastDelete st =
+undoLastDelete :: EventM Name (AppState e Name)()
+undoLastDelete = do
+  st <- get
   case (st^.lastDeletedNote, st^.lastDeletedKanbanIndex) of
     (Just deletedNote, Just kanbanIdx) -> do
       -- 使用通用函数将笔记恢复到目标看板
@@ -991,12 +1007,10 @@ undoLastDelete st =
           finalSt = addNoteToKanban st kanbanIdx deletedNote setFocus
                     & lastDeletedNote .~ Nothing  -- 清除已恢复的笔记
                     & lastDeletedKanbanIndex .~ Nothing
-
+      put finalSt
       -- 保存到文件
-      _ <- saveAndUpdateState finalSt
-      M.continue finalSt
-
-    _ -> M.continue st  -- 没有可恢复的笔记
+      saveAndUpdateState
+    _ -> pure () -- 没有可恢复的笔记
 
 -- 添加到 Actions.hs 中
 
@@ -1109,7 +1123,7 @@ calculateDeleteKanbanPosition st idxToDelete =
 
     -- 更新该文件的看板数量 (减1)
     updatedLengths = take deletedFileIdx lengthList ++
-                     [max 0 (lengthList !! deletedFileIdx - 1)] ++  -- 确保不会变为负数
+                     [max 0 (lengthList !! deletedFileIdx - 1)] ++  -- 确保不会变为负数  -- 确保不会变为负数
                      drop (deletedFileIdx + 1) lengthList
 
     -- 确定要合并到的目标看板的全局索引
@@ -1144,15 +1158,16 @@ calculateDeleteKanbanPosition st idxToDelete =
     }, targetGlobalIdx)  -- 同时返回目标看板索引用于合并笔记
 
 -- | 使用计算的位置信息删除看板
-deleteKanbanWithPosition :: AppState e Name -> Int -> EventM Name (Next (AppState e Name))
-deleteKanbanWithPosition st idx = do
+deleteKanbanWithPosition :: Int -> EventM Name (AppState e Name)()
+deleteKanbanWithPosition idx = do
+  st <- get
   -- 计算删除看板的位置信息和目标看板索引
   let (posInfo, targetIdx) = calculateDeleteKanbanPosition st idx
       kanbans = _kanbans (st^.notes.kanbanData)
 
   -- 如果只有一个看板，不允许删除
   if length kanbans <= 1
-    then M.continue st
+    then pure ()
     else do
       -- 获取要删除的看板和目标看板的笔记
       let kanbanToDelete = kanbans !! idx
@@ -1176,59 +1191,57 @@ deleteKanbanWithPosition st idx = do
           -- 获取当前查看的看板索引
           currentKanbanIndex = getCurrentKanbanIndex (st^.notes.currentLocation)
           -- 基本状态更新
-          baseUpdatedSt = st & notes.kanbanData .~ updatedKanbanData
-                            -- 调整看板管理器焦点
-                            & kanbanManagerFocus .~ (if idx < st^.kanbanManagerFocus
-                                                   then st^.kanbanManagerFocus - 1
-                                                   else min (st^.kanbanManagerFocus) (length newKanbans - 1))
-                            -- 使用同步镜头更新位置信息，确保文件长度列表正确更新
-                            & notes.syncedCurrentLocation .~ updatedLocation posInfo
+      notes.kanbanData .= updatedKanbanData
+      notes.syncedCurrentLocation .= updatedLocation posInfo
+      kanbanManagerFocus .= (if idx < st^.kanbanManagerFocus
+                                 then st^.kanbanManagerFocus - 1
+                                 else min (st^.kanbanManagerFocus) (length newKanbans - 1))
 
           -- 根据是否删除当前看板决定是否需要更新笔记数据
-          updatedSt | currentKanbanIndex == idx
-                      = baseUpdatedSt & notes.noteData .~ combinedNotes
-                                         & notes.totalNotes .~ length combinedNotes
-                                         & selectedIndex .~ (if Prelude.null combinedNotes then -1 else 0)
-                    | currentKanbanIndex == targetIdx
-                           -- 如果正在查看的是目标看板，更新其笔记列表为合并后的列表
-                           = baseUpdatedSt & notes.noteData .~ combinedNotes
-                                             & notes.totalNotes .~ length combinedNotes
-                           -- 否则不需要特殊处理
-                    | otherwise = baseUpdatedSt
-
+      case () of
+       _ | currentKanbanIndex == idx -> do
+              notes.noteData .= combinedNotes
+              notes.totalNotes .= length combinedNotes
+              selectedIndex .= (if Prelude.null combinedNotes then -1 else 0)
+       _  | currentKanbanIndex == targetIdx -> do
+               -- 如果正在查看的是目标看板，更新其笔记列表为合并后的列表
+              notes.noteData .= combinedNotes
+              notes.totalNotes .= length combinedNotes
+       _ | otherwise -> pure ()
       -- 使用 syncAndSave 函数同步状态并保存
-      syncAndSave updatedSt
+      syncAndSave
 
 -- 在进入看板管理器时同步焦点到当前看板
-enterKanbanManager :: AppState e Name -> EventM Name (Next (AppState e Name))
-enterKanbanManager st = do
+enterKanbanManager :: EventM Name (AppState e Name)()
+enterKanbanManager = do
+  st <- get
   -- 获取当前看板的全局索引
   let currentKanbanIdx = getCurrentKanbanIndex (st^.notes.currentLocation)
 
   -- 更新管理器焦点到当前看板
-  let updatedSt = st & showKanbanManager .~ True
-                     & kanbanManagerFocus .~ currentKanbanIdx
-
-  M.continue updatedSt
+  showKanbanManager .= True
+  kanbanManagerFocus .= currentKanbanIdx
 
 -- 退出看板管理器并切换到选中的看板
-exitKanbanManager :: AppState e Name -> EventM Name (Next (AppState e Name))
-exitKanbanManager st = do
+exitKanbanManager :: EventM Name (AppState e Name)()
+exitKanbanManager = do
+  st <- get
   -- 获取当前在看板管理器中选中的看板
   let selectedKanbanIdx = st^.kanbanManagerFocus
       currentKanbanIdx = getCurrentKanbanIndex (st^.notes.currentLocation)
 
   -- 如果选择的是当前看板，只需关闭管理器
   if selectedKanbanIdx == currentKanbanIdx
-    then M.continue $ st & showKanbanManager .~ False
+    then showKanbanManager .= False
     else do
       -- 否则，切换到选中的看板
-      let baseState = st & showKanbanManager .~ False
-      switchToKanban baseState selectedKanbanIdx
+      showKanbanManager .= False
+      switchToKanban selectedKanbanIdx
 
 -- 替换 switchToKanban 函数实现，使用 syncAndSave
-switchToKanban :: AppState e Name -> Int -> EventM Name (Next (AppState e Name))
-switchToKanban st targetKanbanIdx = do
+switchToKanban :: Int -> EventM Name (AppState e Name)()
+switchToKanban targetKanbanIdx = do
+  st <- get
   -- 基本检查
   let currentNotes = st^.notes.noteData
       currentKanbanIdx = getCurrentKanbanIndex (st^.notes.currentLocation)
@@ -1237,7 +1250,7 @@ switchToKanban st targetKanbanIdx = do
 
   -- 检查目标看板索引
   if targetKanbanIdx < 0 || targetKanbanIdx >= kanbanCount || targetKanbanIdx == currentKanbanIdx
-    then M.continue st
+    then pure ()
     else do
       -- 1. 保存当前选择状态到映射表
       let currentSelectedIdx = st^.selectedIndex
@@ -1275,9 +1288,10 @@ switchToKanban st targetKanbanIdx = do
 
       -- 重置视口位置
       M.vScrollBy (M.viewportScroll MainViewPort) (-100)
-
+      put updatedSt
       -- 使用 syncAndSave 函数同步状态并保存
-      syncAndSave updatedSt
+      syncAndSave
+      --syncAndSave updatedSt
 
 -- | 更新或插入看板焦点映射
 updateOrInsertFocusMap :: Int -> Int -> [(Int, Int)] -> [(Int, Int)]
@@ -1297,11 +1311,12 @@ findKanbanFocus :: Int -> [(Int, Int)] -> Maybe Int
 findKanbanFocus  = Prelude.lookup
 
 -- 函数实现
-toggleNoteDisplayMode :: AppState e Name -> EventM Name (Next (AppState e Name))
-toggleNoteDisplayMode st =
+toggleNoteDisplayMode :: EventM Name (AppState e Name)()
+toggleNoteDisplayMode = do
+  st <- get
   case st^.selectedIndex of
     -- 没有选中笔记时不执行操作
-    -1 -> M.continue st
+    -1 -> pure ()
     idx -> do
       -- 获取当前笔记
       let notesList = st^.(notes.noteData)
@@ -1313,19 +1328,21 @@ toggleNoteDisplayMode st =
 
       -- 更新应用状态中的显示模式
       let updatedSt = st & (notes.displayMode) .~ newMode
+      put updatedSt
 
       -- 保存更新后的状态
-      _ <- saveAndUpdateState updatedSt
+      _ <- saveAndUpdateState
 
-      M.continue $ syncAppStateFocus updatedSt
+      modify syncAppStateFocus
 
 -- 添加通用的笔记内容滚动函数
 -- direction参数: 1表示向下滚动，-1表示向上滚动
-scrollNoteContent :: AppState e Name -> Int -> EventM Name (Next (AppState e Name))
-scrollNoteContent st direction = do
+scrollNoteContent :: Int -> EventM Name (AppState e Name)()
+scrollNoteContent direction = do
+    st <- get
     -- 首先检查是否处于滚动显示模式
     if st^.(notes.displayMode) /= ScrollDisplay
-      then M.continue st  -- 非滚动模式下不执行任何操作
+      then pure () -- 非滚动模式下不执行任何操作
       else do
         let selectedNote = st^.(notes.noteData) ^? ix (st^.selectedIndex)
         case selectedNote of
@@ -1352,8 +1369,7 @@ scrollNoteContent st direction = do
 
             -- 执行滚动
             M.vScrollBy (M.viewportScroll viewportName) direction
-            M.continue st
-          Nothing -> M.continue st
+          Nothing -> pure ()
 
 {-
 -- 根据当前状态和方向键计算新的 (列, 行)
@@ -1397,9 +1413,10 @@ navigateGrid st direction = do
     else M.continue $ selectNoteByIndex st newIdx
 -}
 
-navigateGrid :: AppState e Name -> V.Key -> EventM Name (Next (AppState e Name))
-navigateGrid st direction = do
+navigateGrid :: V.Key -> EventM Name (AppState e Name)()
+navigateGrid direction = do
   -- 获取视口信息
+  st <- get
   mVp <- M.lookupViewport MainViewPort
   let totalWidth = maybe 80 (fst . (^. vpSize)) mVp  -- 默认宽度为80
 
@@ -1426,35 +1443,37 @@ navigateGrid st direction = do
                  _ -> currentIdx
 
   if noteCount == 0 || newIdx == currentIdx
-    then M.continue updatedSt
-    else M.continue $ selectNoteByIndex updatedSt newIdx  -- 使用更新后的状态选择新笔记
+    then put updatedSt
+    else put $ selectNoteByIndex updatedSt newIdx  -- 使用更新后的状态选择新笔记
 
 -- 修复 togglePackTask 函数中的镜头使用
-togglePackTask :: AppState e Name -> EventM Name (Next (AppState e Name))
-togglePackTask appState = do
+togglePackTask :: EventM Name (AppState e Name)()
+togglePackTask = do
+  appState <- get
   let currentIdx = appState^.notes.tempTodoNote.selectedTaskIndex
       tasksList = appState^.notes.tempTodoNote.tasks  -- 使用正确的镜头路径
 
   -- 确保当前选中了有效的任务
   if currentIdx < 0 || currentIdx >= length tasksList
-  then M.continue appState  -- 无选中任务
+  then pure () -- 无选中任务
   else
     let task = tasksList !! currentIdx
     in if _packed task
-       then handleUnpackTask appState currentIdx  -- 任务已打包，执行解包
-       else handlePackTask appState currentIdx    -- 任务未打包，执行打包
+       then handleUnpackTask currentIdx  -- 任务已打包，执行解包
+       else handlePackTask currentIdx    -- 任务未打包，执行打包
 
 -- 修改 togglePackTask 函数 - 无需更改，它只需基于索引找到任务并检查打包状态
 
 -- 修改 handlePackTask 函数
-handlePackTask :: AppState e Name -> Int -> EventM Name (Next (AppState e Name))
-handlePackTask st idx = do
+handlePackTask :: Int -> EventM Name (AppState e Name)()
+handlePackTask idx = do
+  st <- get
   let tasksList = st^.notes.tempTodoNote.tasks
       totalTasks = length tasksList
 
   -- 确保有效索引
   if idx < 0 || idx >= totalTasks
-  then M.continue st
+  then pure ()
   else do
     let task = tasksList !! idx
         currentLevel = _level task
@@ -1481,43 +1500,44 @@ handlePackTask st idx = do
           newPackMap = (taskId, packedTask) : filter (\(id, _) -> id /= taskId) oldPackMap
 
       -- 更新状态并返回
-      M.continue $ st & notes.tempTodoNote.tasks .~ updatedTasks
-                     & notes.taskPackMap .~ newPackMap
-                     & updateSelectedTaskIndex True (const idx)
+      notes.tempTodoNote.tasks .= updatedTasks
+      notes.taskPackMap .= newPackMap
+      modify $ updateSelectedTaskIndex True (const idx)
     else do
       -- 无子任务，检查是否有匹配的打包信息
       case existingPackInfo of
         Nothing ->
           -- 没有子任务也没有匹配的打包信息，不执行操作
-          M.continue st
-        Just packedTask ->
+          pure ()
+        Just packedTask -> do
           -- 有匹配的打包信息，仅将任务标记为已打包
           let packedTaskOnly = task & packed .~ True
               updatedTasks = take idx tasksList ++ [packedTaskOnly] ++ drop (idx + 1) tasksList
-          in M.continue $ st & notes.tempTodoNote.tasks .~ updatedTasks
-                            & updateSelectedTaskIndex True (const idx)
+          notes.tempTodoNote.tasks .= updatedTasks
+          modify $ updateSelectedTaskIndex True (const idx)
 
 -- 修改 handleUnpackTask 函数，解包后保留打包信息
-handleUnpackTask :: AppState e Name -> Int -> EventM Name (Next (AppState e Name))
-handleUnpackTask st idx = do
+handleUnpackTask :: Int -> EventM Name (AppState e Name) ()
+handleUnpackTask idx = do
+  st <- get
   let tasksList = st^.notes.tempTodoNote.tasks
       packMap = st^.notes.taskPackMap
 
   -- 确保当前选中的是已打包任务
   if idx < 0 || idx >= length tasksList || not (_packed (tasksList !! idx))
-  then M.continue st
+  then pure ()
   else
     -- 从任务包映射中获取打包信息
     let currentTask = tasksList !! idx
         taskId = generateTaskId currentTask
         packedTaskInfo = lookup taskId packMap
     in case packedTaskInfo of
-      Nothing ->
+      Nothing -> do
         -- 找不到打包信息，只需将任务标记为未打包
         let unpackedTask = currentTask & packed .~ False
             updatedTasks = take idx tasksList ++ [unpackedTask] ++ drop (idx + 1) tasksList
-        in M.continue $ st & notes.tempTodoNote.tasks .~ updatedTasks
-                          & updateSelectedTaskIndex True (const idx)
+        notes.tempTodoNote.tasks .= updatedTasks
+        modify $ updateSelectedTaskIndex True (const idx)
 
       Just packedTasks -> do
         -- 使用解包函数处理，将子任务插回原列表
@@ -1527,5 +1547,5 @@ handleUnpackTask st idx = do
         -- 这样即使解包后，之前的打包信息仍然保留
 
         -- 更新状态并返回
-        M.continue $ st & notes.tempTodoNote.tasks .~ unpackedTasks
-                       & updateSelectedTaskIndex True (const idx)
+        notes.tempTodoNote.tasks .= unpackedTasks
+        modify $ updateSelectedTaskIndex True (const idx)

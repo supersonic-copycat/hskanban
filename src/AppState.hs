@@ -7,8 +7,8 @@ module AppState (
     globalToLocalIndex,
     syncAndSave
 ) where
-import qualified Brick.Main             as M (continue)
-import Brick.Types (EventM,Next)
+import qualified Brick.Main             as M
+import Brick.Types (EventM, modify)
 import Types
 import Lens.Micro
 import FileIO
@@ -141,10 +141,7 @@ selectNoteByIndex st idx =
     updatedSt
 
 -- 结合 syncNotesToKanban 使用，确保数据和界面都同步更新
-syncAndSave :: AppState e Name -> EventM Name (Next (AppState e Name))
-syncAndSave st = do
-  let synced = syncAppStateFocus $ syncNotesToKanban st
-  _ <- saveAndUpdateState synced
-  M.continue synced
-
-
+syncAndSave :: EventM Name (AppState e Name) ()
+syncAndSave = do
+  modify (syncAppStateFocus . syncNotesToKanban)
+  saveAndUpdateState 

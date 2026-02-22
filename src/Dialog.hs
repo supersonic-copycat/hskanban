@@ -14,8 +14,8 @@ import           Types
 import           Form
 import Brick.AttrMap (attrName)
 
-getDialog :: D.Dialog Choice
-getDialog = D.dialog (Just "Note") Nothing 45
+getDialog :: D.Dialog Choice Name
+getDialog = D.dialog (Just $ str "Note") Nothing 45
 
 noteDialog :: AppState e Name -> Widget Name
 noteDialog st = padLeft (Pad 0) $ padRight Max $ padBottom Max dlgContent
