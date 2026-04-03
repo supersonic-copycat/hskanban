@@ -50,7 +50,7 @@ library
   build-depends:
       aeson
     , base >=4.7 && <5
-    , brick <=0.68.1
+    , brick <= 2.11
     , bytestring
     , containers
     , digest
@@ -59,10 +59,11 @@ library
     , hedis
     , microlens
     , microlens-th
+    , microlens-mtl
     , optparse-applicative
     , split
     , text
-    , vty >=5.25 && <5.34
+    , vty
   default-language: Haskell2010
 
 executable hskanban
@@ -79,7 +80,7 @@ executable hskanban
   build-depends:
       aeson
     , base >=4.7 && <5
-    , brick <=0.68.1
+    , brick <=2.11
     , bytestring
     , containers
     , digest
@@ -92,5 +93,5 @@ executable hskanban
     , optparse-applicative
     , split
     , text
-    , vty >=5.25 && <5.34
+    , vty
   default-language: Haskell2010

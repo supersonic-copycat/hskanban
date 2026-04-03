@@ -66,9 +66,11 @@ syncedCurrentLocation = lens getter setter
               & currentKanban .~ newKanbanIndex
 
 -- 这部分开始保留 Actions.hs 中的其他函数
+onFormUpdate :: AppState e Name -> BrickEvent Name e -> EventM Name (Next (AppState e Name))
 onFormUpdate st ev =
     handleFormEvent ev (st^.form) >>= (\f' -> M.continue $ syncAppStateFocus (st & form .~ f'))
 
+onSave :: AppState e Name ->  BrickEvent Name e -> EventM Name (AppState e Name)
 onSave st ev =
   case st^.dialogMode of
     NoteCreate -> handleFormEvent ev (st^.form) >>=
@@ -148,7 +150,7 @@ onSave st ev =
 
     _ -> return st
 
-
+handleTypingEvents :: AppState e Name -> BrickEvent Name e -> V.Event -> EventM Name (Next (AppState e Name) )
 handleTypingEvents st ev e =
   case st^.dialogMode of
     ChoiceCreate  | st^.showDialog -> M.continue $ st & dialogMode .~ (st^.dialogSelect)
@@ -162,6 +164,7 @@ handleTypingEvents st ev e =
     KanbanCreate  | st^.showDialog -> handleKanbanEditEvents st ev e  -- 需要实现这个函数
                   | otherwise -> M.continue st
 
+handleEnter :: AppState e Name -> BrickEvent Name e -> EventM Name (Next (AppState e Name))
 handleEnter st ev =
   case st^.dialogMode of
     ChoiceCreate | st^.showDialog -> M.continue $ st & dialogMode .~ (st^.dialogSelect)
@@ -172,6 +175,7 @@ handleEnter st ev =
     NoteEdit     -> onFormUpdate st ev
     KanbanCreate -> M.continue st
 
+handleTab :: AppState e Name -> BrickEvent Name e -> EventM Name (Next (AppState e Name))
 handleTab st ev =
   case st^.dialogMode of
     ChoiceCreate  | (st^.dialogSelect) == NoteCreate -> M.continue $ st & dialogSelect .~ TodoCreate
@@ -183,6 +187,7 @@ handleTab st ev =
     NoteEdit    -> onFormUpdate st ev
     KanbanCreate -> M.continue st
 
+handleShiftTab :: AppState e Name -> BrickEvent Name e -> EventM Name (Next (AppState e Name))
 handleShiftTab st ev =
   case st^.dialogMode of
     ChoiceCreate  | (st^.dialogSelect) == KanbanCreate -> M.continue $ st & dialogSelect .~ TodoCreate
@@ -194,6 +199,7 @@ handleShiftTab st ev =
     NoteEdit    -> onFormUpdate st ev
     KanbanCreate -> M.continue st
 
+select :: AppState e Name -> Int -> EventM n (Next (AppState e Name))
 select st by = M.continue $
                 syncAppStateFocus $
                 st  & (notes . noteData . ix (st^.selectedIndex) . selected)  %~ not
