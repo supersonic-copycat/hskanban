@@ -200,7 +200,7 @@ renderKanbanWithNotes st currentIndex (index, kanban) =
       attr = if index == currentIndex
              then withAttr (attrName "activeKanban")
              else withAttr (attrName "kanbanTitle")
-      kanbanWidget = attr $ padRight Max $ str $ show (index + 1) ++ ". " ++ title
+      kanbanWidget = attr $ padRight Max $ str $ Prelude.show (index + 1) ++ ". " ++ title
 
       -- 如果展开状态打开，则同时渲染看板内的笔记
       noteWidgets = if st^.expandKanbanNotes
@@ -308,8 +308,8 @@ renderKanbanItem st focusedIdx isEditing idx kanban =
           else -- 非编辑状态显示带样式文本及文件信息
                (if isFocused then visible else id) $
                attr $ padRight Max $
-               str $ show (idx + 1) ++ ". " ++ displayPrefix ++ title ++
-                     " (" ++ show noteCount ++ " notes)"
+               str $ Prelude.show (idx + 1) ++ ". " ++ displayPrefix ++ title ++
+                     " (" ++ Prelude.show noteCount ++ " notes)"
   in padLeft (Pad 1) contentWidget
 
 statusBar :: AppState e Name -> Widget Name

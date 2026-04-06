@@ -158,7 +158,7 @@ renderTodoWithStyles tasks _ =
   where
     renderTask :: Task -> Widget Name
     renderTask task =
-        let taskText = show task  -- 使用 Task 类型的 Show 实例，已经包含了复选框显示
+        let taskText = Prelude.show task  -- 使用 Task 类型的 Show 实例，已经包含了复选框显示
             -- 判断任务是否完成（根据 _selectedTask 字段）
             taskWidget = if task^.selectedTask
                          then withAttr (attrName "completedTask") $ str taskText --不使用strWrap，因为会在标志处折行
